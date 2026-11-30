@@ -19,7 +19,7 @@ Pages by `.github/workflows/pages.yml` on every push to `main`.
 - Short links: `kurz=<name>` before `d` (in both list and editor links) names a link at
   `link.semmeltv.ch/<name>` (nixos-config `links/`). On a device that has its key, the
   editor shows a "Kurzlink" field and points that link at the newest version shortly after
-  each edit (`shortener.ffi.mjs`). The key arrives once through `#schluessel=<key>` and
+  each edit (`shortener.ffi.mjs`, PUT to `link.semmeltv.ch/<key>/api/<name>`). The key arrives once through `#schluessel=<key>` and
   stays in localStorage; without it the field is hidden and `kurz` only travels along.
 - Descriptions are plain text; `[text](url)` and bare http(s) URLs become links. Text
   is never inserted as HTML.

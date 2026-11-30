@@ -1,6 +1,8 @@
-// Short links at link.semmeltv.ch, for devices that have its key. The key arrives once
-// through `#schluessel=<key>` and stays in localStorage.
+// Short links at link.semmeltv.ch, for devices that have its key, which goes in the
+// path: PUT https://link.semmeltv.ch/<key>/api/<name>. The key arrives once through
+// `#schluessel=<key>` and stays in localStorage.
 
+const SHORTENER = "https://link.semmeltv.ch/";
 const STORAGE = "wunschzettel-kurzlink-schluessel";
 const PAUSE_MS = 700;
 
@@ -20,10 +22,10 @@ export function save_key(value) {
 
 let pending = null;
 
-function send({ api, target, done }) {
-  fetch(api, {
+function send({ name, target, done }) {
+  fetch(`${SHORTENER}${encodeURIComponent(key())}/api/${name}`, {
     method: "PUT",
-    headers: { Authorization: `Bearer ${key()}`, "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ url: target }),
     keepalive: true,
   }).then(
@@ -42,9 +44,9 @@ function flush() {
 
 /** Point the short link at `target` once edits have paused; a newer call replaces an
  * older one still waiting. Leaving the page sends what is waiting right away. */
-export function point(api, target, done) {
+export function point(name, target, done) {
   if (pending) clearTimeout(pending.timer);
-  pending = { api, target, done, timer: setTimeout(flush, PAUSE_MS) };
+  pending = { name, target, done, timer: setTimeout(flush, PAUSE_MS) };
 }
 
 addEventListener("pagehide", flush);

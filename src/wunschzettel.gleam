@@ -358,11 +358,9 @@ fn sync(form: Form, move_short: Bool) -> Effect(Msg) {
     case move_short && form.shortening && short != "" {
       True ->
         effect.from(fn(dispatch) {
-          point_short(
-            "https://" <> shortener <> "api/" <> short,
-            base_url() <> share_hash(form),
-            fn(ok) { dispatch(ShortSaved(ok)) },
-          )
+          point_short(short, base_url() <> share_hash(form), fn(ok) {
+            dispatch(ShortSaved(ok))
+          })
         })
       False -> effect.none()
     },
@@ -847,4 +845,4 @@ fn save_shortener_key(key: String) -> Nil
 
 /// Points the short link at `target`, once edits pause; calls back with success.
 @external(javascript, "./wunschzettel/shortener.ffi.mjs", "point")
-fn point_short(api: String, target: String, done: fn(Bool) -> Nil) -> Nil
+fn point_short(name: String, target: String, done: fn(Bool) -> Nil) -> Nil
