@@ -87,11 +87,16 @@ pub fn label_test() {
 }
 
 pub fn hashes_test() {
-  assert link.view_hash(frederik(), "kX") == "#frederik-weihnachten-2026&d=kX"
-  assert link.edit_hash(frederik(), "kX")
+  assert link.view_hash(frederik(), "kX", "")
+    == "#frederik-weihnachten-2026&d=kX"
+  assert link.edit_hash(frederik(), "kX", "")
     == "#frederik-weihnachten-2026&bearbeiten&d=kX"
-  assert link.view_hash(Zettel(..zettel.blank(), occasion: Schlicht), "kX")
+  assert link.view_hash(Zettel(..zettel.blank(), occasion: Schlicht), "kX", "")
     == "#d=kX"
+  assert link.view_hash(frederik(), "kX", "wunschzettel-frederik")
+    == "#frederik-weihnachten-2026&kurz=wunschzettel-frederik&d=kX"
+  assert link.edit_hash(frederik(), "kX", "wunschzettel-frederik")
+    == "#frederik-weihnachten-2026&bearbeiten&kurz=wunschzettel-frederik&d=kX"
 }
 
 pub fn parse_fragment_test() {

@@ -125,7 +125,8 @@ pub fn label(z: Zettel) -> String {
   }
 }
 
-fn slug_part(text: String) -> String {
+/// Lowercase ASCII letters and digits joined by single hyphens.
+pub fn slug_part(text: String) -> String {
   let assert Ok(marks) = regexp.from_string("[\\u0300-\\u036f]")
   let assert Ok(other) = regexp.from_string("[^a-z0-9]+")
   let assert Ok(edges) = regexp.from_string("^-+|-+$")

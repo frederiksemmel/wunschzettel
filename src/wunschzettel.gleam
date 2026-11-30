@@ -32,7 +32,7 @@ pub fn main() -> Nil {
 // MODEL -----------------------------------------------------------------------
 
 type Model {
-  Viewing(zettel: Zettel, code: String)
+  Viewing(zettel: Zettel, code: String, short: String)
   Editing(form: Form, status: String)
 }
 
@@ -47,8 +47,14 @@ type Form {
     message: String,
     rows: List(Row),
     next_id: Int,
+    /// Name of the short link at `shortener` that follows every edit; "" for none
+    short: String,
+    /// This device has the shortener's key, so it can move the short link
+    shortening: Bool,
   )
 }
+
+const shortener = "link.semmeltv.ch/"
 
 type Row {
   Row(id: Int, title: String, description: String, url: String)
@@ -68,17 +74,26 @@ fn route(fragment: String) -> #(Model, Effect(Msg)) {
   let params = link.parse_fragment(fragment)
   let has = fn(key) { list.any(params, fn(p) { p.0 == key }) }
   let code = list.key_find(params, "d") |> result.unwrap("")
+  let short =
+    list.key_find(params, "kurz") |> result.unwrap("") |> zettel.slug_part
+  let key_saved = case list.key_find(params, "schluessel") {
+    Ok(key) if key != "" -> {
+      save_shortener_key(key)
+      True
+    }
+    _ -> False
+  }
   let decoded = case code {
     "" -> Error(Nil)
     code -> link.decode(code)
   }
   let editing = has("bearbeiten") || has("neu")
   case decoded {
-    Ok(z) if !editing -> #(
-      Viewing(z, code),
+    Ok(z) if !editing && !key_saved -> #(
+      Viewing(z, code, short),
       effect.batch([
         show(z),
-        effect.from(fn(_) { replace_hash(link.view_hash(z, code)) }),
+        effect.from(fn(_) { replace_hash(link.view_hash(z, code, short)) }),
         effect.from(fn(_) { scroll_to_top() }),
       ]),
     )
@@ -87,15 +102,21 @@ fn route(fragment: String) -> #(Model, Effect(Msg)) {
         True -> zettel.blank()
         False -> result.unwrap(decoded, zettel.blank())
       }
-      let status = case code != "" && decoded == Error(Nil) {
-        True -> "Dieser Link ist unvollständig. Hier kannst du neu beginnen."
-        False -> ""
+      let status = case key_saved, code != "" && decoded == Error(Nil) {
+        True, _ ->
+          "Schlüssel gespeichert: Auf diesem Gerät gibt es jetzt Kurzlinks."
+        _, True -> "Dieser Link ist unvollständig. Hier kannst du neu beginnen."
+        _, False -> ""
       }
-      let form = to_form(start)
+      let short = case has("neu") {
+        True -> ""
+        False -> short
+      }
+      let form = to_form(start, short)
       #(
         Editing(form, status),
         effect.batch([
-          sync(form),
+          sync(form, False),
           effect.from(fn(_) { scroll_to_top() }),
         ]),
       )
@@ -103,7 +124,7 @@ fn route(fragment: String) -> #(Model, Effect(Msg)) {
   }
 }
 
-fn to_form(z: Zettel) -> Form {
+fn to_form(z: Zettel, short: String) -> Form {
   let rows = case z.wishes {
     [] -> [Wish("", "", "")]
     wishes -> wishes
@@ -124,6 +145,8 @@ fn to_form(z: Zettel) -> Form {
       Row(id: i, title: w.title, description: w.description, url: w.url)
     }),
     next_id: list.length(rows),
+    short:,
+    shortening: shortener_key() != "",
   )
 }
 
@@ -167,6 +190,9 @@ type Msg {
   AddWish
   RemoveWish(id: Int)
   MoveWish(id: Int, by: Int)
+  ShortChanged(String)
+  ShortCommitted
+  ShortSaved(Bool)
   CopyClicked
   Copied(Bool)
   Ignore
@@ -181,7 +207,7 @@ fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
 }
 
 fn edit(form: Form, status: String, msg: Msg) -> #(Model, Effect(Msg)) {
-  let changed = fn(form) { #(Editing(form, ""), sync(form)) }
+  let changed = fn(form) { #(Editing(form, ""), sync(form, True)) }
   let rows = fn(f: fn(Row) -> Row, id: Int) {
     list.map(form.rows, fn(r) {
       case r.id == id {
@@ -265,13 +291,30 @@ fn edit(form: Form, status: String, msg: Msg) -> #(Model, Effect(Msg)) {
       #(model, effect.batch([effects, focus]))
     }
 
+    // Typing only renames; the short link moves once the name is complete
+    ShortChanged(v) -> {
+      let form = Form(..form, short: string.lowercase(v))
+      #(Editing(form, ""), sync(form, False))
+    }
+    ShortCommitted -> changed(Form(..form, short: zettel.slug_part(form.short)))
+    ShortSaved(True) -> #(
+      Editing(form, shortener <> short_name(form) <> " zeigt auf diese Fassung"),
+      effect.none(),
+    )
+    ShortSaved(False) -> #(
+      Editing(form, "Der Kurzlink ließ sich nicht ändern"),
+      effect.none(),
+    )
+
     CopyClicked -> {
-      let z = to_zettel(form)
-      let share = link.view_hash(z, link.encode(z))
+      let address = case form.shortening, short_name(form) {
+        True, short if short != "" -> "https://" <> shortener <> short
+        _, _ -> base_url() <> share_hash(form)
+      }
       #(
         Editing(form, ""),
         effect.from(fn(dispatch) {
-          copy(base_url() <> share, fn(ok) { dispatch(Copied(ok)) })
+          copy(address, fn(ok) { dispatch(Copied(ok)) })
         }),
       )
     }
@@ -304,13 +347,36 @@ fn show(z: Zettel) -> Effect(Msg) {
   })
 }
 
-/// After every edit: colour, title, and the editor's own link in the address bar.
-fn sync(form: Form) -> Effect(Msg) {
+/// After every edit: colour, title, the editor's own link in the address bar, and with
+/// `move_short` the short link pointed at this version (shortly after the last edit).
+fn sync(form: Form, move_short: Bool) -> Effect(Msg) {
   let z = to_zettel(form)
+  let short = short_name(form)
   effect.batch([
     show(z),
-    effect.from(fn(_) { replace_hash(link.edit_hash(z, link.encode(z))) }),
+    effect.from(fn(_) { replace_hash(link.edit_hash(z, link.encode(z), short)) }),
+    case move_short && form.shortening && short != "" {
+      True ->
+        effect.from(fn(dispatch) {
+          point_short(
+            "https://" <> shortener <> "api/" <> short,
+            base_url() <> share_hash(form),
+            fn(ok) { dispatch(ShortSaved(ok)) },
+          )
+        })
+      False -> effect.none()
+    },
   ])
+}
+
+fn short_name(form: Form) -> String {
+  zettel.slug_part(form.short)
+}
+
+/// The list's own link, the one the short link leads to.
+fn share_hash(form: Form) -> String {
+  let z = to_zettel(form)
+  link.view_hash(z, link.encode(z), short_name(form))
 }
 
 fn focus_after_paint(element_id: String) -> Effect(Msg) {
@@ -321,11 +387,11 @@ fn focus_after_paint(element_id: String) -> Effect(Msg) {
 
 fn view(model: Model) -> Element(Msg) {
   case model {
-    Viewing(z, code) ->
+    Viewing(z, code, short) ->
       h.main([id("view"), class("page view")], [
         h.article([class("sheet"), id("view-sheet")], sheet(z)),
         h.nav([class("below")], [
-          h.a([a.href(link.edit_hash(z, code)), id("edit-this")], [
+          h.a([a.href(link.edit_hash(z, code, short)), id("edit-this")], [
             text("Diesen Wunschzettel bearbeiten"),
           ]),
           h.a([a.href("#neu")], [text("Eigenen Wunschzettel schreiben")]),
@@ -452,7 +518,7 @@ fn ornament() -> Element(Msg) {
 
 fn editor(form: Form, status: String) -> Element(Msg) {
   let z = to_zettel(form)
-  let share = link.view_hash(z, link.encode(z))
+  let share = share_hash(form)
   h.div([id("edit"), class("editor-layout")], [
     h.form(
       [
@@ -552,6 +618,10 @@ fn editor(form: Form, status: String) -> Element(Msg) {
             [text("Wunsch hinzufügen")],
           ),
         ]),
+        case form.shortening {
+          True -> short_group(form)
+          False -> element.none()
+        },
         h.div([class("actions")], [
           h.button(
             [
@@ -580,6 +650,40 @@ fn editor(form: Form, status: String) -> Element(Msg) {
     h.section([class("preview"), a.aria_label("Vorschau")], [
       h.p([class("preview-label")], [text("So sehen es die anderen")]),
       h.article([class("sheet"), id("preview-sheet")], sheet(z)),
+    ]),
+  ])
+}
+
+fn short_group(form: Form) -> Element(Msg) {
+  let suggestion = case zettel.slug_part(form.name) {
+    "" -> "wunschzettel"
+    name -> "wunschzettel-" <> name
+  }
+  h.fieldset([class("group")], [
+    h.legend([], [text("Kurzlink")]),
+    field("f-kurz", [text(shortener)], [
+      h.input([
+        id("f-kurz"),
+        a.name("kurz"),
+        a.placeholder(suggestion),
+        a.maxlength(64),
+        a.attribute("autocapitalize", "none"),
+        a.attribute("spellcheck", "false"),
+        a.value(form.short),
+        event.on_input(ShortChanged),
+        event.on_change(fn(_) { ShortCommitted }),
+      ]),
+    ]),
+    h.p([class("hint")], [
+      text(case short_name(form) {
+        "" ->
+          "Optional. Ein Kurzlink bleibt gleich und zeigt immer auf die neueste Fassung."
+        short ->
+          "„Link kopieren“ kopiert "
+          <> shortener
+          <> short
+          <> ". Jede Änderung hier übernimmt er von selbst."
+      }),
     ]),
   ])
 }
@@ -734,3 +838,13 @@ fn current_year() -> Int
 
 @external(javascript, "./wunschzettel/browser.ffi.mjs", "copy")
 fn copy(text: String, done: fn(Bool) -> Nil) -> Nil
+
+@external(javascript, "./wunschzettel/shortener.ffi.mjs", "key")
+fn shortener_key() -> String
+
+@external(javascript, "./wunschzettel/shortener.ffi.mjs", "save_key")
+fn save_shortener_key(key: String) -> Nil
+
+/// Points the short link at `target`, once edits pause; calls back with success.
+@external(javascript, "./wunschzettel/shortener.ffi.mjs", "point")
+fn point_short(api: String, target: String, done: fn(Bool) -> Nil) -> Nil

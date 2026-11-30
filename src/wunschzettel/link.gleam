@@ -93,14 +93,22 @@ pub fn from_compact(text: String) -> Zettel {
 
 // FRAGMENT --------------------------------------------------------------------
 
-/// `#<label>&d=<code>`
-pub fn view_hash(z: Zettel, code: String) -> String {
-  "#" <> label_prefix(z) <> "d=" <> code
+/// `#<label>&d=<code>`, or `#<label>&kurz=<short>&d=<code>` for a list with a short
+/// link (`short` is its name, "" without one).
+pub fn view_hash(z: Zettel, code: String, short: String) -> String {
+  "#" <> label_prefix(z) <> short_prefix(short) <> "d=" <> code
 }
 
-/// `#<label>&bearbeiten&d=<code>`
-pub fn edit_hash(z: Zettel, code: String) -> String {
-  "#" <> label_prefix(z) <> "bearbeiten&d=" <> code
+/// `#<label>&bearbeiten&d=<code>`, with `kurz=<short>&` before `d` like `view_hash`.
+pub fn edit_hash(z: Zettel, code: String, short: String) -> String {
+  "#" <> label_prefix(z) <> "bearbeiten&" <> short_prefix(short) <> "d=" <> code
+}
+
+fn short_prefix(short: String) -> String {
+  case short {
+    "" -> ""
+    short -> "kurz=" <> short <> "&"
+  }
 }
 
 fn label_prefix(z: Zettel) -> String {
