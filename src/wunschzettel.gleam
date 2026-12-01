@@ -32,7 +32,7 @@ pub fn main() -> Nil {
 // MODEL -----------------------------------------------------------------------
 
 type Model {
-  /// `open`: positions of the long descriptions shown in full
+  /// `open`: the long descriptions shown in full, by position
   Viewing(zettel: Zettel, code: String, short: String, open: List(Int))
   Editing(form: Form, status: String)
 }
@@ -52,7 +52,7 @@ type Form {
     short: String,
     /// This device has the shortener's key, so it can move the short link
     shortening: Bool,
-    /// Positions of the preview's long descriptions shown in full
+    /// The preview's long descriptions shown in full, by row id
     open: List(Int),
   )
 }
@@ -400,7 +400,10 @@ fn view(model: Model) -> Element(Msg) {
   case model {
     Viewing(z, code, short, open) ->
       h.main([id("view"), class("page view")], [
-        h.article([class("sheet"), id("view-sheet")], sheet(z, open)),
+        h.article(
+          [class("sheet"), id("view-sheet")],
+          sheet(z, list.index_map(z.wishes, fn(_, i) { i }), open),
+        ),
         h.nav([class("below")], [
           h.a([a.href(link.edit_hash(z, code, short)), id("edit-this")], [
             text("Diesen Wunschzettel bearbeiten"),
@@ -413,8 +416,11 @@ fn view(model: Model) -> Element(Msg) {
 }
 
 /// The paper card, shared by the list and the editor's preview.
-fn sheet(z: Zettel, open: List(Int)) -> List(Element(Msg)) {
-  let wishes = list.filter(z.wishes, fn(w) { !zettel.is_empty_wish(w) })
+/// `keys` name each of `z.wishes` for `open`, the long descriptions shown in full.
+fn sheet(z: Zettel, keys: List(Int), open: List(Int)) -> List(Element(Msg)) {
+  let wishes =
+    list.zip(keys, z.wishes)
+    |> list.filter(fn(kw) { !zettel.is_empty_wish(kw.1) })
   [
     h.header([], [
       h.h1([class("sheet-title")], [text(z.title)]),
@@ -437,8 +443,8 @@ fn sheet(z: Zettel, open: List(Int)) -> List(Element(Msg)) {
       wishes ->
         h.ul(
           [class("wishes")],
-          list.index_map(wishes, fn(w, i) {
-            wish_item(w, i, list.contains(open, i))
+          list.map(wishes, fn(kw) {
+            wish_item(kw.1, kw.0, list.contains(open, kw.0))
           }),
         )
     },
@@ -456,7 +462,7 @@ fn toggle(open: List(Int), i: Int) -> List(Int) {
   }
 }
 
-fn wish_item(w: Wish, i: Int, open: Bool) -> Element(Msg) {
+fn wish_item(w: Wish, key: Int, open: Bool) -> Element(Msg) {
   let url = safe_url(w.url)
   let title = case w.title, url {
     "", Ok(#(_, host)) -> host
@@ -470,7 +476,7 @@ fn wish_item(w: Wish, i: Int, open: Bool) -> Element(Msg) {
         case string.length(d) > long_description {
           False -> h.p([class("wish-desc")], rich_text(d))
           True -> {
-            let desc_id = "wish-desc-" <> int.to_string(i)
+            let desc_id = "wish-desc-" <> int.to_string(key)
             element.fragment([
               h.p(
                 [
@@ -486,7 +492,7 @@ fn wish_item(w: Wish, i: Int, open: Bool) -> Element(Msg) {
                   class("wish-more"),
                   a.aria_expanded(open),
                   a.aria_controls(desc_id),
-                  event.on_click(ToggleWish(i)),
+                  event.on_click(ToggleWish(key)),
                 ],
                 [
                   text(case open {
@@ -707,7 +713,10 @@ fn editor(form: Form, status: String) -> Element(Msg) {
     ),
     h.section([class("preview"), a.aria_label("Vorschau")], [
       h.p([class("preview-label")], [text("So sehen es die anderen")]),
-      h.article([class("sheet"), id("preview-sheet")], sheet(z, form.open)),
+      h.article(
+        [class("sheet"), id("preview-sheet")],
+        sheet(z, list.map(form.rows, fn(r) { r.id }), form.open),
+      ),
     ]),
   ])
 }
