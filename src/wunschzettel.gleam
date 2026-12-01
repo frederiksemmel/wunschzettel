@@ -32,7 +32,8 @@ pub fn main() -> Nil {
 // MODEL -----------------------------------------------------------------------
 
 type Model {
-  Viewing(zettel: Zettel, code: String, short: String)
+  /// `open`: positions of the long descriptions shown in full
+  Viewing(zettel: Zettel, code: String, short: String, open: List(Int))
   Editing(form: Form, status: String)
 }
 
@@ -51,6 +52,8 @@ type Form {
     short: String,
     /// This device has the shortener's key, so it can move the short link
     shortening: Bool,
+    /// Positions of the preview's long descriptions shown in full
+    open: List(Int),
   )
 }
 
@@ -90,7 +93,7 @@ fn route(fragment: String) -> #(Model, Effect(Msg)) {
   let editing = has("bearbeiten") || has("neu")
   case decoded {
     Ok(z) if !editing && !key_saved -> #(
-      Viewing(z, code, short),
+      Viewing(z, code, short, []),
       effect.batch([
         show(z),
         effect.from(fn(_) { replace_hash(link.view_hash(z, code, short)) }),
@@ -147,6 +150,7 @@ fn to_form(z: Zettel, short: String) -> Form {
     next_id: list.length(rows),
     short:,
     shortening: shortener_key() != "",
+    open: [],
   )
 }
 
@@ -195,12 +199,17 @@ type Msg {
   ShortSaved(Bool)
   CopyClicked
   Copied(Bool)
+  ToggleWish(Int)
   Ignore
 }
 
 fn update(model: Model, msg: Msg) -> #(Model, Effect(Msg)) {
   case model, msg {
     _, UrlChanged(uri) -> route(option.unwrap(uri.fragment, ""))
+    Viewing(z, code, short, open), ToggleWish(i) -> #(
+      Viewing(z, code, short, toggle(open, i)),
+      effect.none(),
+    )
     Viewing(..), _ -> #(model, effect.none())
     Editing(form, status), _ -> edit(form, status, msg)
   }
@@ -321,6 +330,10 @@ fn edit(form: Form, status: String, msg: Msg) -> #(Model, Effect(Msg)) {
     Copied(True) -> #(Editing(form, "Link kopiert"), effect.none())
     Copied(False) -> #(Editing(form, status), effect.none())
 
+    ToggleWish(i) -> #(
+      Editing(Form(..form, open: toggle(form.open, i)), status),
+      effect.none(),
+    )
     UrlChanged(_) | Ignore -> #(Editing(form, status), effect.none())
   }
 }
@@ -385,9 +398,9 @@ fn focus_after_paint(element_id: String) -> Effect(Msg) {
 
 fn view(model: Model) -> Element(Msg) {
   case model {
-    Viewing(z, code, short) ->
+    Viewing(z, code, short, open) ->
       h.main([id("view"), class("page view")], [
-        h.article([class("sheet"), id("view-sheet")], sheet(z)),
+        h.article([class("sheet"), id("view-sheet")], sheet(z, open)),
         h.nav([class("below")], [
           h.a([a.href(link.edit_hash(z, code, short)), id("edit-this")], [
             text("Diesen Wunschzettel bearbeiten"),
@@ -400,7 +413,7 @@ fn view(model: Model) -> Element(Msg) {
 }
 
 /// The paper card, shared by the list and the editor's preview.
-fn sheet(z: Zettel) -> List(Element(Msg)) {
+fn sheet(z: Zettel, open: List(Int)) -> List(Element(Msg)) {
   let wishes = list.filter(z.wishes, fn(w) { !zettel.is_empty_wish(w) })
   [
     h.header([], [
@@ -421,13 +434,29 @@ fn sheet(z: Zettel) -> List(Element(Msg)) {
     },
     case wishes {
       [] -> h.p([class("sheet-empty")], [text("Noch keine Wünsche.")])
-      wishes -> h.ul([class("wishes")], list.map(wishes, wish_item))
+      wishes ->
+        h.ul(
+          [class("wishes")],
+          list.index_map(wishes, fn(w, i) {
+            wish_item(w, i, list.contains(open, i))
+          }),
+        )
     },
     ornament(),
   ]
 }
 
-fn wish_item(w: Wish) -> Element(Msg) {
+/// Descriptions longer than this many characters start folded to a few lines.
+const long_description = 400
+
+fn toggle(open: List(Int), i: Int) -> List(Int) {
+  case list.contains(open, i) {
+    True -> list.filter(open, fn(j) { j != i })
+    False -> [i, ..open]
+  }
+}
+
+fn wish_item(w: Wish, i: Int, open: Bool) -> Element(Msg) {
   let url = safe_url(w.url)
   let title = case w.title, url {
     "", Ok(#(_, host)) -> host
@@ -437,7 +466,40 @@ fn wish_item(w: Wish) -> Element(Msg) {
     h.h2([class("wish-title")], [text(title)]),
     case w.description {
       "" -> element.none()
-      d -> h.p([class("wish-desc")], rich_text(d))
+      d ->
+        case string.length(d) > long_description {
+          False -> h.p([class("wish-desc")], rich_text(d))
+          True -> {
+            let desc_id = "wish-desc-" <> int.to_string(i)
+            element.fragment([
+              h.p(
+                [
+                  id(desc_id),
+                  class(case open {
+                    True -> "wish-desc"
+                    False -> "wish-desc folded"
+                  }),
+                ],
+                rich_text(d),
+              ),
+              h.button(
+                [
+                  a.type_("button"),
+                  class("wish-more"),
+                  a.aria_expanded(open),
+                  a.aria_controls(desc_id),
+                  event.on_click(ToggleWish(i)),
+                ],
+                [
+                  text(case open {
+                    True -> "weniger"
+                    False -> "weiterlesen"
+                  }),
+                ],
+              ),
+            ])
+          }
+        }
     },
     case url {
       Ok(#(href, host)) ->
@@ -647,7 +709,7 @@ fn editor(form: Form, status: String) -> Element(Msg) {
     ),
     h.section([class("preview"), a.aria_label("Vorschau")], [
       h.p([class("preview-label")], [text("So sehen es die anderen")]),
-      h.article([class("sheet"), id("preview-sheet")], sheet(z)),
+      h.article([class("sheet"), id("preview-sheet")], sheet(z, form.open)),
     ]),
   ])
 }
