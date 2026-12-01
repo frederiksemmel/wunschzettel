@@ -475,10 +475,8 @@ fn wish_item(w: Wish, i: Int, open: Bool) -> Element(Msg) {
               h.p(
                 [
                   id(desc_id),
-                  class(case open {
-                    True -> "wish-desc"
-                    False -> "wish-desc folded"
-                  }),
+                  class("wish-desc"),
+                  a.classes([#("folded", !open)]),
                 ],
                 rich_text(d),
               ),
